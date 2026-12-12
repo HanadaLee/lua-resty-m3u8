@@ -162,3 +162,19 @@ GET /t
 --- response_body
 nil:true
 --- no_error_log
+
+
+=== TEST 7: mixed line endings preserve empty line numbers
+--- http_config eval: $::HttpConfig
+--- config
+    location = /t {
+        content_by_lua_block {
+            local parser = require "resty.m3u8.parser"
+            local _, err = parser.parse("#EXTM3U\r\n\r#comment\n#EXTUNKNOWN", true)
+            ngx.say(err)
+        }
+    }
+--- request
+GET /t
+--- response_body
+unknown tag on line 4: #EXTUNKNOWN

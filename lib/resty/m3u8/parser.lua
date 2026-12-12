@@ -6,11 +6,11 @@
 
 local type = type
 local str_find = string.find
+local str_byte = string.byte
 local str_sub = string.sub
 local str_upper = string.upper
 local tonumber = tonumber
 local tab_insert = table.insert
-local tab_concat = table.concat
 local os_time = os.time
 local os_date = os.date
 local tab_clone = require("table.clone")
@@ -25,58 +25,23 @@ local _M = {}
 --------------------------------------------------------------------------------
 
 
---- Replace all occurrences of old_str with new_str (plain text, JIT-friendly).
-local function replace_literal(s, old_str, new_str)
-    local old_len = #old_str
-    if old_len == 0 then
-        return s
+local function read_line(content, pos, cr, lf)
+    if cr < pos then
+        cr = str_find(content, "\r", pos, true) or #content + 1
     end
-    local result = {}
-    local pos = 1
-    while true do
-        local p = str_find(s, old_str, pos, true)
-        if not p then
-            tab_insert(result, str_sub(s, pos))
-            break
-        end
-        tab_insert(result, str_sub(s, pos, p - 1))
-        tab_insert(result, new_str)
-        pos = p + old_len
+    if lf < pos then
+        lf = str_find(content, "\n", pos, true) or #content + 1
     end
-    return tab_concat(result)
-end
-
-
---- Split content into individual lines (handles \r\n, \n, \r).
-local function string_to_lines(content)
-    if content == nil or content == "" then
-        return {}
-    end
-    -- Normalize line endings
-    local s = replace_literal(content, "\r\n", "\n")
-    s = replace_literal(s, "\r", "\n")
-    -- Split using str_find (plain mode, JIT-compatible)
-    local lines = {}
-    local pos = 1
-    local slen = #s
-    while pos <= slen do
-        local e = str_find(s, "\n", pos, true)
-        if e then
-            tab_insert(lines, str_sub(s, pos, e - 1))
-            pos = e + 1
-        else
-            tab_insert(lines, str_sub(s, pos))
-            break
-        end
-    end
-    return lines
+    local last = cr < lf and cr or lf
+    local next_pos = lf == cr + 1 and lf + 1 or last + 1
+    return str_sub(content, pos, last - 1), next_pos, cr, lf
 end
 
 
 --- Strip whitespace from both ends of a string (uses ngx.re.gsub, JIT-friendly).
 local function strip(s)
-    if s == nil then
-        return nil
+    if not s or s == "" or (str_byte(s, 1) > 32 and str_byte(s, -1) > 32) then
+        return s
     end
     return ngx_re_gsub(s, [[^\s+|\s+$]], "", "jo")
 end
@@ -934,14 +899,13 @@ function _M.parse(content, strict)
         strict = false
     end
 
-    local lines = string_to_lines(content)
-    if #lines == 0 then
+    if #content == 0 then
         return nil, "empty content"
     end
 
     -- First line must be #EXTM3U
-    local first_line = strip(lines[1])
-    if first_line ~= protocol.EXTM3U then
+    local first_line, pos, cr, lf = read_line(content, 1, 0, 0)
+    if strip(first_line) ~= protocol.EXTM3U then
         return nil, "content must start with #EXTM3U"
     end
 
@@ -1004,8 +968,12 @@ function _M.parse(content, strict)
         current_dateranges = nil,
     }
 
-    for line_num = 2, #lines do
-        local line = strip(lines[line_num])
+    local line_num = 1
+    while pos <= #content do
+        line_num = line_num + 1
+        local line
+        line, pos, cr, lf = read_line(content, pos, cr, lf)
+        line = strip(line)
 
         -- Skip empty lines
         if line == "" then
