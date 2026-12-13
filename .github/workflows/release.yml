@@ -3,7 +3,7 @@ name: Publish release
 on:
   push:
     tags:
-      - 'v*'
+      - '[0-9]*'
 
 permissions:
   contents: write
@@ -38,7 +38,7 @@ jobs:
           rockspec="$(find . -maxdepth 1 -name '*.rockspec' -print -quit)"
           test -n "$rockspec"
           version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$rockspec")"
-          expected_tag="v${version%%-*}"
+          expected_tag="${version%%-*}"
           if [[ "${GITHUB_REF_NAME}" != "$expected_tag" ]]; then
             echo "Tag ${GITHUB_REF_NAME} does not match rockspec version ${version} (expected ${expected_tag})." >&2
             exit 1

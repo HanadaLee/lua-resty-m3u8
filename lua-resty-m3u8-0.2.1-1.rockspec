@@ -1,8 +1,8 @@
 package = "lua-resty-m3u8"
-version = "0.2-0"
+version = "0.2.1-1"
 source = {
     url = "git://github.com/HanadaLee/lua-resty-m3u8.git",
-    tag = "v0.2",
+    tag = "0.2.1",
 }
 description = {
     summary = "HLS M3U8 playlist parser and serializer for OpenResty",

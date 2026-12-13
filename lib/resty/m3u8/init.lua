@@ -26,7 +26,7 @@ local model = require("resty.m3u8.model")
 local protocol = require("resty.m3u8.protocol")
 
 local _M = {
-    version = "0.2.0",
+    version = "0.2.1",
 }
 
 
