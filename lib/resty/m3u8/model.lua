@@ -3,6 +3,7 @@
 -- @module resty.m3u8.model
 
 local type = type
+local error = error
 local str_find = string.find
 local str_sub = string.sub
 local str_byte = string.byte
@@ -52,13 +53,52 @@ local function denormalize_attribute(attribute)
 end
 
 
---- Check if a string value needs quoting (contains comma, quote, or leading/trailing whitespace).
+local function single_line(value)
+    local s = tostring(value)
+    if str_find(s, "\r", 1, true) or str_find(s, "\n", 1, true)
+        or str_find(s, "\0", 1, true)
+    then
+        error("HLS field cannot contain a line break or NUL")
+    end
+    return s
+end
+
+
+-- Escape embedded double quotes using the parser-compatible doubled form.
+local function quoted_attribute_text(value)
+    return replace_literal(single_line(value), '"', '""')
+end
+
+
+local function uri_text(value, field)
+    if value == nil then
+        error(field .. " cannot be empty")
+    end
+    local s = single_line(value)
+    local i = 1
+    while i <= #s do
+        local b = str_byte(s, i)
+        if b ~= 32 and b ~= 9 and b ~= 11 and b ~= 12 then
+            if b == 35 then
+                error(field .. " cannot begin with #")
+            end
+            return s
+        end
+        i = i + 1
+    end
+    error(field .. " cannot be empty")
+end
+
+
+--- Check if a string value needs quoting (comma, apostrophe, or surrounding whitespace).
 local function needs_quoting(v)
     if type(v) ~= "string" then
         return false
     end
     -- Plain mode str_find for JIT compatibility
-    if str_find(v, ",", 1, true) or str_find(v, '"', 1, true) or str_find(v, "'", 1, true) then
+    if str_find(v, ",", 1, true) or str_find(v, "'", 1, true)
+        or str_find(v, '"', 1, true)
+    then
         return true
     end
     -- Check leading/trailing whitespace
@@ -94,7 +134,7 @@ local function _fmt_attr(key, value, force_quote)
         return hls_key .. "=" .. tostring(value)
     end
 
-    local sv = tostring(value)
+    local sv = quoted_attribute_text(value)
 
     if force_quote or needs_quoting(sv) or sv == "" then
         return hls_key .. "=\"" .. sv .. "\""
@@ -139,7 +179,7 @@ function ByteRange:dumps()
     if self.offset then
         return str_format("%d@%d", self.length, self.offset)
     end
-    return tostring(self.length)
+    return single_line(self.length)
 end
 
 
@@ -186,7 +226,7 @@ function Key:dumps()
         tab_insert(attrs, _fmt_attr("keyformatversions", self.keyformatversions, true))
     end
 
-    return self.tag .. ":" .. tab_concat(attrs, ",")
+    return single_line(self.tag) .. ":" .. tab_concat(attrs, ",")
 end
 
 
@@ -223,7 +263,7 @@ function Map:dumps()
     if self.byterange then
         tab_insert(attrs, _fmt_attr("byterange", self.byterange:dumps(), true))
     end
-    return self.tag .. ":" .. tab_concat(attrs, ",")
+    return single_line(self.tag) .. ":" .. tab_concat(attrs, ",")
 end
 
 
@@ -551,7 +591,7 @@ function Segment:dumps(last_segment, timespec, infspec)
 
     -- Program date time
     if self.program_date_time then
-        tab_insert(lines, protocol.EXT_X_PROGRAM_DATE_TIME .. ":" .. self.program_date_time)
+        tab_insert(lines, protocol.EXT_X_PROGRAM_DATE_TIME .. ":" .. single_line(self.program_date_time))
     end
 
     -- DateRanges
@@ -562,9 +602,9 @@ function Segment:dumps(last_segment, timespec, infspec)
     -- Cue / SCTE35 tags
     if self.cue_out then
         if self.oatcls_scte35 then
-            tab_insert(lines, protocol.EXT_OATCLS_SCTE35 .. ":" .. self.oatcls_scte35)
+            tab_insert(lines, protocol.EXT_OATCLS_SCTE35 .. ":" .. single_line(self.oatcls_scte35))
         elseif self.asset_metadata then
-            tab_insert(lines, protocol.EXT_X_ASSET .. ":" .. self.asset_metadata)
+            tab_insert(lines, protocol.EXT_X_ASSET .. ":" .. single_line(self.asset_metadata))
         elseif self.scte35 then
             local cue = protocol.EXT_X_CUE_OUT .. ":DURATION=" .. number_to_string(self.cue_out_explicitly_duration)
             tab_insert(lines, cue)
@@ -578,7 +618,7 @@ function Segment:dumps(last_segment, timespec, infspec)
         tab_insert(lines, protocol.EXT_X_CUE_OUT_CONT
             .. ":ElapsedTime=" .. number_to_string(self.scte35_elapsedtime)
             .. ",Duration=" .. number_to_string(self.scte35_duration or 0)
-            .. ",SCTE35=" .. self.scte35)
+            .. ",SCTE35=" .. single_line(self.scte35))
     end
 
     if self.cue_in then
@@ -608,7 +648,7 @@ function Segment:dumps(last_segment, timespec, infspec)
         end
 
         if self.title and self.title ~= "" then
-            tab_insert(lines, protocol.EXTINF .. ":" .. dur_str .. "," .. self.title)
+            tab_insert(lines, protocol.EXTINF .. ":" .. dur_str .. "," .. single_line(self.title))
         else
             tab_insert(lines, protocol.EXTINF .. ":" .. dur_str .. ",")
         end
@@ -620,7 +660,7 @@ function Segment:dumps(last_segment, timespec, infspec)
 
         -- Bitrate
         if self.bitrate then
-            tab_insert(lines, protocol.EXT_X_BITRATE .. ":" .. tostring(self.bitrate))
+            tab_insert(lines, protocol.EXT_X_BITRATE .. ":" .. single_line(self.bitrate))
         end
 
         -- Gap
@@ -628,7 +668,7 @@ function Segment:dumps(last_segment, timespec, infspec)
             tab_insert(lines, protocol.EXT_X_GAP)
         end
 
-        tab_insert(lines, self.uri)
+        tab_insert(lines, uri_text(self.uri, "segment uri"))
     end
 
     return tab_concat(lines, "\n")
@@ -683,6 +723,9 @@ local Playlist = {}
 --- Create a new Playlist (variant stream entry).
 function Playlist.new(opts)
     opts = opts or {}
+    if opts.uri ~= nil and opts.uri ~= "" then
+        uri_text(opts.uri, "playlist uri")
+    end
     local obj = {
         uri = opts.uri or "",
         stream_info = opts.stream_info,  -- StreamInfo object
@@ -735,7 +778,8 @@ end
 function Playlist:dumps()
     local stream_str = self.stream_info:dumps()
 
-    return protocol.EXT_X_STREAM_INF .. ":" .. stream_str .. "\n" .. self.uri
+    return protocol.EXT_X_STREAM_INF .. ":" .. stream_str .. "\n"
+        .. uri_text(self.uri, "playlist uri")
 end
 
 
@@ -1007,7 +1051,7 @@ function SessionKey:dumps()
     if self.keyformatversions then
         tab_insert(attrs, _fmt_attr("keyformatversions", self.keyformatversions, true))
     end
-    return self.tag .. ":" .. tab_concat(attrs, ",")
+    return single_line(self.tag) .. ":" .. tab_concat(attrs, ",")
 end
 
 
@@ -1071,16 +1115,32 @@ function DateRange:dumps()
     -- Custom X- attributes (sorted alphabetically)
     local x_keys = {}
     for k in pairs(self.x_attributes) do
+        if type(k) ~= "string" then
+            error("HLS custom attribute name must be a string")
+        end
         tab_insert(x_keys, k)
     end
     tab_sort(x_keys)
     for _, k in ipairs(x_keys) do
-        local hls_k = "X-" .. denormalize_attribute(k)
+        local attribute_name = denormalize_attribute(k)
+        for i = 1, #attribute_name do
+            local b = str_byte(attribute_name, i)
+            if not ((b >= 65 and b <= 90) or (b >= 48 and b <= 57)
+                or b == 45)
+            then
+                error("HLS custom attribute name is invalid")
+            end
+        end
+        if attribute_name == "" then
+            error("HLS custom attribute name is invalid")
+        end
+        local hls_k = "X-" .. attribute_name
         local v = self.x_attributes[k]
-        if type(v) == "string" and needs_quoting(v) then
-            tab_insert(parts, hls_k .. "=\"" .. v .. "\"")
+        local text = quoted_attribute_text(v)
+        if type(v) == "string" and (needs_quoting(v) or v == "") then
+            tab_insert(parts, hls_k .. "=\"" .. text .. "\"")
         else
-            tab_insert(parts, hls_k .. "=" .. tostring(v))
+            tab_insert(parts, hls_k .. "=" .. text)
         end
     end
 
@@ -1328,28 +1388,28 @@ function M3U8:dumps(timespec, infspec)
 
     -- Version
     if self.version then
-        tab_insert(lines, protocol.EXT_X_VERSION .. ":" .. tostring(self.version))
+        tab_insert(lines, protocol.EXT_X_VERSION .. ":" .. single_line(self.version))
     end
 
     -- Playlist type
     if self.playlist_type then
-        tab_insert(lines, protocol.EXT_X_PLAYLIST_TYPE .. ":" .. self.playlist_type)
+        tab_insert(lines, protocol.EXT_X_PLAYLIST_TYPE .. ":" .. single_line(self.playlist_type))
     end
 
     -- Target duration (present on both media and master playlists in the
     -- reference implementation).
     if self.target_duration and self.target_duration > 0 then
-        tab_insert(lines, protocol.EXT_X_TARGETDURATION .. ":" .. tostring(self.target_duration))
+        tab_insert(lines, protocol.EXT_X_TARGETDURATION .. ":" .. single_line(self.target_duration))
     end
 
     -- Media sequence
     if self.media_sequence and self.media_sequence > 0 then
-        tab_insert(lines, protocol.EXT_X_MEDIA_SEQUENCE .. ":" .. tostring(self.media_sequence))
+        tab_insert(lines, protocol.EXT_X_MEDIA_SEQUENCE .. ":" .. single_line(self.media_sequence))
     end
 
     -- Discontinuity sequence
     if self.discontinuity_sequence then
-        tab_insert(lines, protocol.EXT_X_DISCONTINUITY_SEQUENCE .. ":" .. tostring(self.discontinuity_sequence))
+        tab_insert(lines, protocol.EXT_X_DISCONTINUITY_SEQUENCE .. ":" .. single_line(self.discontinuity_sequence))
     end
 
     -- Independent segments
@@ -1379,7 +1439,7 @@ function M3U8:dumps(timespec, infspec)
 
     -- Allow cache
     if self.allow_cache then
-        tab_insert(lines, protocol.EXT_X_ALLOW_CACHE .. ":" .. self.allow_cache)
+        tab_insert(lines, protocol.EXT_X_ALLOW_CACHE .. ":" .. single_line(self.allow_cache))
     end
 
     -- Session data

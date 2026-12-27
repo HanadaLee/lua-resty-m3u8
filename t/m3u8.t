@@ -178,3 +178,39 @@ nil:true
 GET /t
 --- response_body
 unknown tag on line 4: #EXTUNKNOWN
+
+
+=== TEST 8: playlist URI validation rejects whitespace and tag injection
+--- http_config eval: $::HttpConfig
+--- config
+    location = /t {
+        content_by_lua_block {
+            local m3u8 = require "resty.m3u8"
+            local info = m3u8.StreamInfo.new({ bandwidth = 1 })
+            local playlist = m3u8.Playlist.new({ stream_info = info })
+            local empty_ok = pcall(function() playlist:dumps() end)
+
+            playlist.uri = " \t" .. string.char(11) .. string.char(12)
+            local whitespace_ok = pcall(function() playlist:dumps() end)
+
+            playlist.uri = string.char(11) .. "#EXT-X-ENDLIST"
+            local vtab_ok = pcall(function() playlist:dumps() end)
+
+            playlist.uri = string.char(12) .. "#EXT-X-ENDLIST"
+            local formfeed_ok = pcall(function() playlist:dumps() end)
+
+            local constructor_ok = pcall(function()
+                m3u8.Playlist.new({
+                    stream_info = info,
+                    uri = string.char(12) .. "#EXT-X-ENDLIST",
+                })
+            end)
+            ngx.say(empty_ok, ":", whitespace_ok, ":", vtab_ok, ":",
+                formfeed_ok, ":", constructor_ok)
+        }
+    }
+--- request
+GET /t
+--- response_body
+false:false:false:false:false
+--- no_error_log

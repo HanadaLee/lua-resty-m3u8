@@ -998,9 +998,7 @@ function _M.parse(content, strict)
                     state.playlist = nil
                 end
                 state.expecting_uri = false
-            end
-            -- Lines not expected as URI are invalid in strict mode.
-            if strict then
+            elseif strict then
                 return nil, "syntax error on line " .. tostring(line_num) .. ": " .. line
             end
 
